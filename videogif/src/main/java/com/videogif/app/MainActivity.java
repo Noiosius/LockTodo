@@ -231,8 +231,7 @@ public class MainActivity extends Activity {
             updating=true;ratio.setSelection(0);mode.setSelection(0);updating=false;empty.setVisibility(View.GONE);
             player=new ExoPlayer.Builder(this).build();preview.setPlayer(player);
             player.setMediaItem(MediaItem.fromUri(uri));player.setVolume(mute?0:1);player.setPlaybackSpeed(rate());
-            player.prepare();player.setPlayWhenReady(false);
-            updateTrim();applyPreview();
+            updateTrim();applyPreview();player.prepare();player.setPlayWhenReady(false);
         }catch(Exception ex){message("영상을 열 수 없습니다: "+ex.getMessage());}
     }
     private void updateTrim(){
@@ -281,6 +280,7 @@ public class MainActivity extends Activity {
             int[] d=dimensions(isGif());int edge=Math.max(d[0],d[1]);float f=Math.min(1f,720f/edge);
             int w=Math.max(2,(int)(d[0]*f)/2*2),h=Math.max(2,(int)(d[1]*f)/2*2);
             player.setVideoEffects(geometry(w,h));
+            if(player.getPlaybackState()==Player.STATE_READY && !player.isPlaying()) player.seekTo(player.getCurrentPosition());
         }catch(Exception ex){status.setText("미리보기 효과 제한: "+ex.getMessage());}
         refreshInfo();
     }
@@ -292,8 +292,9 @@ public class MainActivity extends Activity {
         info.setText(text);
     }
     private int frameCount(){
-        int n=Math.max(1,(int)Math.ceil((to-from)/1000d/rate()*fpsValues[fps.getSelectedItemPosition()]));
-        return direction.getSelectedItemPosition()==2?Math.max(1,2*n-2):n;
+        long n=Math.max(1L,(long)Math.ceil((to-from)/1000d/rate()*fpsValues[fps.getSelectedItemPosition()]));
+        long total=direction.getSelectedItemPosition()==2?Math.max(1L,2*n-2):n;
+        return (int)Math.min(Integer.MAX_VALUE,total);
     }
     private void customRatio(){
         LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(dp(20),0,dp(20),0);
@@ -435,7 +436,7 @@ public class MainActivity extends Activity {
         cleanup();busy=false;if(dead)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(progress!=null){progress.dismiss();progress=null;}if(dead)return;
         status.setText(msg);message(msg);
-        if(source!=null&&player==null){player=new ExoPlayer.Builder(this).build();preview.setPlayer(player);player.setMediaItem(MediaItem.fromUri(source));player.setPlaybackSpeed(rate());player.setVolume(mute?0:1);player.prepare();player.seekTo(from);applyPreview();}
+        if(source!=null&&player==null){player=new ExoPlayer.Builder(this).build();preview.setPlayer(player);player.setMediaItem(MediaItem.fromUri(source));player.setPlaybackSpeed(rate());player.setVolume(mute?0:1);applyPreview();player.prepare();player.seekTo(from);}
     }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     @Override protected void onPause(){super.onPause();if(player!=null)player.pause();}

@@ -8,3 +8,5 @@ include ':quiethome'
 include ':widgetalign'
 include ':vibedrain'
 include ':igdm'
+
+include ':videogif'

@@ -43,6 +43,12 @@
       "label": "Widget Align",
       "module": "widgetalign",
       "visible": false
+    },
+    {
+      "id": "videogif",
+      "label": "Video & GIF",
+      "module": "videogif",
+      "visible": true
     }
   ]
 }

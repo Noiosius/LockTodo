@@ -33,6 +33,11 @@ public class MainActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private LinearLayout root, body, tools, gifOptions, controls;
     private PlayerView preview;
+    private FrameLayout stage;
+    private View.OnTouchListener previewTouch;
+    private TextView modeHelp;
+    private String previewEffectKey="";
+    private boolean rawPreview=false;
     private TextView empty, info, time, play, status, save, trimLabel, muteButton;
     private SeekBar timeline, startBar, endBar;
     private Spinner ratio, mode, resolution, speed, fps, colors, direction, repeat, background, format;
@@ -60,9 +65,9 @@ public class MainActivity extends Activity {
             if(dead)return;
             if(player!=null && source!=null && !dragging){
                 long pos=player.getCurrentPosition();
-                if(pos>=to && to>from){player.pause();player.seekTo(from);pos=from;}
+                if(pos>=to && to>from && (player.getPlayWhenReady() || player.getPlaybackState()==Player.STATE_ENDED)){player.pause();player.seekTo(from);pos=from;}
                 timeline.setProgress(scale(pos)); time.setText(clock(pos)+" / "+clock(duration));
-                play.setText(player.isPlaying()?"Ⅱ":"▶");
+                play.setText(player.getPlayWhenReady()?"Ⅱ":"▶");
             }
             if(busy && transformer!=null && progress!=null){
                 ProgressHolder holder=new ProgressHolder();
@@ -119,7 +124,7 @@ public class MainActivity extends Activity {
         LinearLayout top=row();TextView pick=button("＋",this::pick);top.addView(pick,new LinearLayout.LayoutParams(dp(48),dp(44)));
         TextView title=label("Video & GIF",16);title.setGravity(Gravity.CENTER);top.addView(title,new LinearLayout.LayoutParams(0,dp(44),1));
         save=button("저장",this::export);top.addView(save,new LinearLayout.LayoutParams(dp(64),dp(44)));root.addView(top);
-        FrameLayout stage=new FrameLayout(this);stage.setBackgroundColor(0xff080808);
+        stage=new FrameLayout(this);stage.setBackgroundColor(0xff080808);
         preview=(PlayerView)getLayoutInflater().inflate(R.layout.preview,stage,false);stage.addView(preview,new FrameLayout.LayoutParams(-1,-1));
         empty=label("＋  영상 선택",16);empty.setGravity(Gravity.CENTER);stage.addView(empty,new FrameLayout.LayoutParams(-1,-1));empty.setOnClickListener(v->pick());
         int screenH=getResources().getDisplayMetrics().heightPixels;
@@ -130,7 +135,7 @@ public class MainActivity extends Activity {
                 zoom=Math.max(1,Math.min(4,zoom*d.getScaleFactor()));return true;
             }
         });
-        preview.setOnTouchListener((v,e)->{
+        previewTouch=(v,e)->{
             if(source==null||busy||mode.getSelectedItemPosition()!=0)return false;
             detector.onTouchEvent(e);
             switch(e.getActionMasked()){
@@ -144,11 +149,16 @@ public class MainActivity extends Activity {
                 case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:applyPreview();return true;
                 default:return true;
             }
-        });
+        };
+        preview.setOnTouchListener(previewTouch);
         info=label("영상을 선택하세요",12);info.setTextColor(0xffaaaaaa);info.setGravity(Gravity.CENTER);root.addView(info);
         LinearLayout playback=row();play=button("▶",()->{
             if(player==null)return;
-            if(player.isPlaying())player.pause();else{if(player.getCurrentPosition()<from||player.getCurrentPosition()>=to)player.seekTo(from);player.play();}
+            if(player.getPlayWhenReady())player.pause();else{
+                if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();
+                if(player.getCurrentPosition()<from||player.getCurrentPosition()>=to||player.getPlaybackState()==Player.STATE_ENDED)player.seekTo(from);
+                player.play();
+            }
         });playback.addView(play,new LinearLayout.LayoutParams(dp(44),dp(40)));
         timeline=slider(1000,0);playback.addView(timeline,new LinearLayout.LayoutParams(0,dp(40),1));root.addView(playback);
         time=label("00:00 / 00:00",12);time.setGravity(Gravity.CENTER);root.addView(time);
@@ -163,7 +173,8 @@ public class MainActivity extends Activity {
         section("화면");
         ratio=choice(tools,"비율",ratios,0,()->{zoom=1;panX=panY=0;applyPreview();});
         LinearLayout customRow=row();addEqual(customRow,button("사용자 지정 비율",this::customRatio));addEqual(customRow,button("↻ 90°",()->{rotation=(rotation+90)%360;zoom=1;panX=panY=0;applyPreview();}));tools.addView(customRow);
-        mode=choice(tools,"방식",new String[]{"자르기","맞추기 (여백)","늘이기"},0,this::applyPreview);
+        mode=choice(tools,"비율 변경 방식",new String[]{"자르기","맞추기 (여백)","늘리기"},0,()->{updateModeHelp();applyPreview();});
+        modeHelp=label("",12);modeHelp.setTextColor(0xffaaaaaa);modeHelp.setPadding(dp(4),dp(3),dp(4),dp(7));tools.addView(modeHelp);updateModeHelp();
         LinearLayout resetRow=row();addEqual(resetRow,button("자르기 위치 초기화",()->{zoom=1;panX=panY=0;applyPreview();}));tools.addView(resetRow);
         section("구간");
         trimLabel=label("00:00 – 00:00",13);tools.addView(trimLabel);
@@ -194,7 +205,7 @@ public class MainActivity extends Activity {
         muteButton=button("음소거 OFF",()->{mute=!mute;muteButton.setText(mute?"음소거 ON":"음소거 OFF");if(player!=null)player.setVolume(mute?0:1);});tools.addView(muteButton,new LinearLayout.LayoutParams(-1,dp(44)));
         gifOptions=new LinearLayout(this);gifOptions.setOrientation(1);tools.addView(gifOptions);
         fps=choice(gifOptions,"GIF FPS",new String[]{"5","10","15","20","24","30"},2,this::refreshInfo);
-        colors=choice(gifOptions,"색상 수",new String[]{"32","64","128","256"},3,this::refreshInfo);
+        colors=choice(gifOptions,"색상 수",new String[]{"32","64","128","256 (최고 화질)"},3,this::refreshInfo);
         direction=choice(gifOptions,"재생 방향",new String[]{"정방향","역방향","왕복"},0,this::refreshInfo);
         repeat=choice(gifOptions,"반복",new String[]{"무한","1회","2회","3회","5회","10회"},0,null);
         background=choice(gifOptions,"여백 색상",new String[]{"검정","흰색","사용자 지정"},0,null);
@@ -205,7 +216,9 @@ public class MainActivity extends Activity {
     }
     private void pick(){
         if(busy)return;
+        if(player!=null)player.pause();
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.setType("video/*");intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent,PICK);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -226,12 +239,11 @@ public class MainActivity extends Activity {
             int r=rot==null?0:Integer.parseInt(rot);
             long len=Long.parseLong(mm.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
             if(w<1||h<1||len<1)throw new IOException("영상 정보 없음");
-            if(player!=null){preview.setPlayer(null);player.release();}
-            source=uri;srcW=r%180!=0?h:w;srcH=r%180!=0?w:h;duration=len;from=0;to=len;rotation=0;zoom=1;panX=panY=0;
-            updating=true;ratio.setSelection(0);mode.setSelection(0);updating=false;empty.setVisibility(View.GONE);
-            player=new ExoPlayer.Builder(this).build();preview.setPlayer(player);
-            player.setMediaItem(MediaItem.fromUri(uri));player.setVolume(mute?0:1);player.setPlaybackSpeed(rate());
-            updateTrim();applyPreview();player.prepare();player.setPlayWhenReady(false);
+            releasePreview();
+            source=uri;srcW=r%180!=0?h:w;srcH=r%180!=0?w:h;duration=len;from=0;to=len;rotation=0;zoom=1;panX=panY=0;dragging=false;
+            updating=true;ratio.setSelection(0,false);mode.setSelection(0,false);updating=false;
+            timeline.setProgress(0);time.setText(clock(0)+" / "+clock(duration));play.setText("▶");status.setText("");empty.setVisibility(View.GONE);
+            updateModeHelp();updateTrim();startPreview(0,false,false);
         }catch(Exception ex){message("영상을 열 수 없습니다: "+ex.getMessage());}
     }
     private void updateTrim(){
@@ -274,13 +286,72 @@ public class MainActivity extends Activity {
         list.add(Presentation.createForWidthAndHeight(w,h,layout()));
         return list;
     }
+    private void updateModeHelp(){
+        if(modeHelp==null||mode==null)return;
+        String text;
+        if(mode.getSelectedItemPosition()==0)text="화면을 가득 채웁니다. 비율은 유지하고 넘치는 부분은 잘라냅니다. 영상 위에서 드래그·두 손가락 확대 가능.";
+        else if(mode.getSelectedItemPosition()==1)text="영상 전체를 비율 그대로 표시합니다. 남는 부분은 여백으로 채웁니다.";
+        else text="영상 전체를 목표 비율에 맞게 가로·세로로 늘립니다. 잘리거나 여백이 없지만 모양이 변할 수 있습니다.";
+        if(ratio!=null&&ratio.getSelectedItemPosition()==0)text+=" 먼저 원본 외의 비율을 선택하세요.";
+        modeHelp.setText(text);
+    }
+    private void releasePreview(){
+        ExoPlayer old=player;player=null;previewEffectKey="";
+        if(old!=null){old.pause();preview.setPlayer(null);old.clearVideoSurface();old.stop();old.clearMediaItems();old.release();}
+    }
+    private void replacePreviewSurface(){
+        if(preview!=null)stage.removeView(preview);
+        preview=(PlayerView)getLayoutInflater().inflate(R.layout.preview,stage,false);
+        stage.addView(preview,0,new FrameLayout.LayoutParams(-1,-1));
+        preview.setOnTouchListener(previewTouch);
+    }
+    private boolean needsPreviewEffects(){
+        return rotation!=0||ratio.getSelectedItemPosition()!=0||
+            (mode.getSelectedItemPosition()==0&&(zoom>1.0001f||Math.abs(panX)>0.0001f||Math.abs(panY)>0.0001f));
+    }
+    private int[] previewDimensions(){
+        int[] d=dimensions(isGif());int edge=Math.max(d[0],d[1]);float f=Math.min(1f,720f/edge);
+        return new int[]{Math.max(2,(int)(d[0]*f)/2*2),Math.max(2,(int)(d[1]*f)/2*2)};
+    }
+    private String effectKey(){
+        if(!needsPreviewEffects())return "original";
+        int[] d=previewDimensions();
+        return rotation+":"+mode.getSelectedItemPosition()+":"+d[0]+":"+d[1]+":"+zoom+":"+panX+":"+panY;
+    }
+    private void startPreview(long position,boolean autoPlay,boolean raw){
+        releasePreview();replacePreviewSurface();rawPreview=raw;
+        final ExoPlayer next=new ExoPlayer.Builder(this).build();player=next;
+        next.addListener(new Player.Listener(){
+            @Override public void onPlayerError(PlaybackException e){
+                if(player!=next||dead||busy)return;
+                if(!rawPreview&&needsPreviewEffects()){
+                    long pos=next.getCurrentPosition();boolean playing=next.getPlayWhenReady();
+                    main.post(()->{if(player==next&&!dead&&!busy){
+                        startPreview(pos,playing,true);status.setText("원본 미리보기 모드 · 저장 효과는 유지됩니다");
+                    }});
+                }else{status.setText("재생 실패: "+e.getErrorCodeName());play.setText("▶");}
+            }
+            @Override public void onIsPlayingChanged(boolean playing){
+                if(player==next)play.setText(next.getPlayWhenReady()?"Ⅱ":"▶");
+            }
+        });
+        if(!raw){
+            if(needsPreviewEffects()){int[] d=previewDimensions();next.setVideoEffects(geometry(d[0],d[1]));}
+            previewEffectKey=effectKey();
+        }
+        next.setMediaItem(MediaItem.fromUri(source),Math.max(0,position));
+        next.setVolume(mute?0:1);next.setPlaybackSpeed(rate());next.setPlayWhenReady(autoPlay);
+        preview.setPlayer(next);next.prepare();
+    }
     private void applyPreview(){
+        updateModeHelp();
         if(player==null||source==null||ratio==null||mode==null||resolution==null)return;
         try{
-            int[] d=dimensions(isGif());int edge=Math.max(d[0],d[1]);float f=Math.min(1f,720f/edge);
-            int w=Math.max(2,(int)(d[0]*f)/2*2),h=Math.max(2,(int)(d[1]*f)/2*2);
-            player.setVideoEffects(geometry(w,h));
-            if(player.getPlaybackState()==Player.STATE_READY && !player.isPlaying()) player.seekTo(player.getCurrentPosition());
+            String key=effectKey();
+            if(!key.equals(previewEffectKey)&&!rawPreview){
+                long pos=player.getCurrentPosition();boolean playing=player.getPlayWhenReady();
+                startPreview(pos,playing,false);
+            }
         }catch(Exception ex){status.setText("미리보기 효과 제한: "+ex.getMessage());}
         refreshInfo();
     }
@@ -350,7 +421,7 @@ public class MainActivity extends Activity {
         if(gif&&frameCount()>1800){message("GIF는 최대 1800 프레임입니다. 구간 또는 FPS를 줄이세요.");return;}
         if(gif&&frameCount()*(long)size[0]*size[1]>900000000L){message("GIF 크기가 너무 큽니다. 해상도나 구간을 줄이세요.");return;}
         if(to<=from){message("영상 구간을 확인하세요.");return;}
-        if(player!=null){player.pause();preview.setPlayer(null);player.release();player=null;}
+        releasePreview();
         busy=true;cancel=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         progress=new ProgressDialog(this);progress.setTitle(gif?"GIF 변환":"영상 저장");progress.setMessage("영상 처리 중");progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(100);progress.setCancelable(false);
         progress.setButton(DialogInterface.BUTTON_NEGATIVE,"취소",(DialogInterface.OnClickListener)null);progress.show();
@@ -436,9 +507,9 @@ public class MainActivity extends Activity {
         cleanup();busy=false;if(dead)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(progress!=null){progress.dismiss();progress=null;}if(dead)return;
         status.setText(msg);message(msg);
-        if(source!=null&&player==null){player=new ExoPlayer.Builder(this).build();preview.setPlayer(player);player.setMediaItem(MediaItem.fromUri(source));player.setPlaybackSpeed(rate());player.setVolume(mute?0:1);applyPreview();player.prepare();player.seekTo(from);}
+        if(source!=null&&player==null)startPreview(from,false,false);
     }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     @Override protected void onPause(){super.onPause();if(player!=null)player.pause();}
-    @Override protected void onDestroy(){dead=true;cancel=true;main.removeCallbacks(tick);if(transformer!=null){transformer.cancel();transformer=null;cleanup();}if(player!=null)player.release();if(progress!=null)progress.dismiss();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){dead=true;cancel=true;main.removeCallbacks(tick);if(transformer!=null){transformer.cancel();transformer=null;cleanup();}releasePreview();if(progress!=null)progress.dismiss();worker.shutdownNow();super.onDestroy();}
 }

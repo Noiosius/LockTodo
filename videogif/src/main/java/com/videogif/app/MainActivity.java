@@ -1,6 +1,8 @@
 package com.videogif.app;
 
-import android.app.*;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.*;
 import android.content.res.ColorStateList;
 import android.graphics.*;

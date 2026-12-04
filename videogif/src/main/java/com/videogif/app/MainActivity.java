@@ -38,7 +38,9 @@ public class MainActivity extends Activity {
     private ExoPlayer player;
     private int srcW,srcH,rotation,customX=5,customY=7;
     private long duration,from,to;
-    private boolean mute,busy,updating,dragging,dead;
+    private boolean mute,busy,updating,dragging;
+    private volatile boolean dead;
+    private int mp4Res=0,gifRes=3,lastFormat=0;
     private volatile boolean cancel;
     private float zoom=1f,panX=0f,panY=0f,lastX,lastY;
     private int customColor=Color.BLACK;
@@ -176,8 +178,16 @@ public class MainActivity extends Activity {
         startBar.setOnSeekBarChangeListener(trimming);endBar.setOnSeekBarChangeListener(trimming);
         LinearLayout trimRow=row();addEqual(trimRow,button("시작·끝 직접 입력",this::trimDialog));addEqual(trimRow,button("전체 구간",()->{from=0;to=duration;updateTrim();}));tools.addView(trimRow);
         section("출력");
-        format=choice(tools,"형식",new String[]{"MP4","GIF"},0,()->{if(gifOptions!=null)gifOptions.setVisibility(isGif()?View.VISIBLE:View.GONE);refreshInfo();});
-        resolution=choice(tools,"긴 변 해상도",new String[]{"원본","1080 px","720 px","480 px","360 px","240 px","직접 입력"},0,this::refreshInfo);
+        format=choice(tools,"형식",new String[]{"MP4","GIF"},0,()->{
+            if(gifOptions==null||resolution==null)return;
+            int selected=format.getSelectedItemPosition();
+            if(selected!=lastFormat){
+                if(lastFormat==0)mp4Res=resolution.getSelectedItemPosition();else gifRes=resolution.getSelectedItemPosition();
+                lastFormat=selected;resolution.setSelection(selected==0?mp4Res:gifRes);
+            }
+            gifOptions.setVisibility(isGif()?View.VISIBLE:View.GONE);applyPreview();
+        });
+        resolution=choice(tools,"긴 변 해상도",new String[]{"원본","1080 px","720 px","480 px","360 px","240 px","직접 입력"},0,this::applyPreview);
         speed=choice(tools,"재생 속도",speeds,3,()->{if(player!=null)player.setPlaybackSpeed(rate());refreshInfo();});
         muteButton=button("음소거 OFF",()->{mute=!mute;muteButton.setText(mute?"음소거 ON":"음소거 OFF");if(player!=null)player.setVolume(mute?0:1);});tools.addView(muteButton,new LinearLayout.LayoutParams(-1,dp(44)));
         gifOptions=new LinearLayout(this);gifOptions.setOrientation(1);tools.addView(gifOptions);
@@ -340,7 +350,8 @@ public class MainActivity extends Activity {
         if(player!=null){player.pause();preview.setPlayer(null);player.release();player=null;}
         busy=true;cancel=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         progress=new ProgressDialog(this);progress.setTitle(gif?"GIF 변환":"영상 저장");progress.setMessage("영상 처리 중");progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(100);progress.setCancelable(false);
-        progress.setButton(DialogInterface.BUTTON_NEGATIVE,"취소",(d,w)->cancelExport());progress.show();
+        progress.setButton(DialogInterface.BUTTON_NEGATIVE,"취소",(DialogInterface.OnClickListener)null);progress.show();
+        progress.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->cancelExport());
         try{
             tempVideo=File.createTempFile("video_edit_",".mp4",getCacheDir());if(!tempVideo.delete())throw new IOException("임시 파일 초기화 실패");
             MediaItem item=new MediaItem.Builder().setUri(source).setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build()).build();
@@ -357,7 +368,7 @@ public class MainActivity extends Activity {
                             File output=input;
                             try{
                                 if(gif){output=File.createTempFile("animated_",".gif",getCacheDir());writeGif(input,output,targetFps,palette,dir,count,bg,fit,ar);}
-                                if(cancel)throw new IOException("취소됨");
+                                if(cancel||dead)throw new IOException("취소됨");
                                 saveToGallery(output,gif);
                                 main.post(()->finishExport("저장 완료"));
                             }catch(Exception ex){main.post(()->finishExport(cancel?"취소됨":"저장 실패: "+ex.getMessage()));}
@@ -412,13 +423,14 @@ public class MainActivity extends Activity {
             try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(dest)){
                 if(out==null)throw new IOException("파일 열기 실패");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){if(cancel||dead)throw new IOException("취소됨");out.write(b,0,n);}
             }
+            if(cancel||dead)throw new IOException("취소됨");
             v.clear();v.put(MediaStore.MediaColumns.IS_PENDING,0);getContentResolver().update(dest,v,null,null);
         }catch(Exception ex){getContentResolver().delete(dest,null,null);throw ex;}
     }
-    private void cancelExport(){cancel=true;if(transformer!=null){transformer.cancel();transformer=null;finishExport("취소됨");}}
+    private void cancelExport(){cancel=true;if(transformer!=null){transformer.cancel();transformer=null;finishExport("취소됨");}else if(progress!=null){progress.setMessage("취소 중");progress.getButton(DialogInterface.BUTTON_NEGATIVE).setEnabled(false);}}
     private void cleanup(){if(tempVideo!=null){tempVideo.delete();tempVideo=null;}}
     private void finishExport(String msg){
-        cleanup();busy=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        cleanup();busy=false;if(dead)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(progress!=null){progress.dismiss();progress=null;}if(dead)return;
         status.setText(msg);message(msg);
         if(source!=null&&player==null){player=new ExoPlayer.Builder(this).build();preview.setPlayer(player);player.setMediaItem(MediaItem.fromUri(source));player.setPlaybackSpeed(rate());player.setVolume(mute?0:1);player.prepare();player.seekTo(from);applyPreview();}

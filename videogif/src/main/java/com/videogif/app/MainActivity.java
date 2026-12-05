@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
     private TextView empty, info, time, play, status, save, trimLabel, muteButton;
     private SeekBar timeline, startBar, endBar;
     private Spinner ratio, mode, resolution, speed, fps, colors, direction, repeat, background, format;
-    private Uri source;
+    private Uri source, pendingSharedVideo;
     private ExoPlayer player;
     private int srcW,srcH,rotation,customX=5,customY=7;
     private long duration,from,to;
@@ -82,6 +82,26 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.BLACK);getWindow().setNavigationBarColor(Color.BLACK);
         buildUi();
         main.post(tick);
+        handleSharedVideo(getIntent());
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleSharedVideo(intent);
+    }
+    @SuppressWarnings("deprecation")
+    private void handleSharedVideo(Intent intent){
+        if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction()))return;
+        Uri uri=null;
+        Object stream=intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if(stream instanceof Uri)uri=(Uri)stream;
+        if(uri==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()>0)uri=intent.getClipData().getItemAt(0).getUri();
+        if(uri==null)uri=intent.getData();
+        if(uri==null||!"content".equals(uri.getScheme())){message("공유된 영상을 열 수 없습니다");return;}
+        String type=intent.getType();
+        if(type!=null&&!type.startsWith("video/")){message("영상 파일만 편집할 수 있습니다");return;}
+        if(busy){pendingSharedVideo=uri;message("현재 저장이 끝나면 공유 영상을 엽니다");return;}
+        load(uri);
     }
     private TextView label(String value,int sp){
         TextView t=new TextView(this);t.setText(value);t.setTextColor(0xffeeeeee);t.setTextSize(sp);t.setGravity(Gravity.CENTER_VERTICAL);return t;
@@ -507,6 +527,7 @@ public class MainActivity extends Activity {
         cleanup();busy=false;if(dead)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(progress!=null){progress.dismiss();progress=null;}if(dead)return;
         status.setText(msg);message(msg);
+        if(pendingSharedVideo!=null){Uri next=pendingSharedVideo;pendingSharedVideo=null;load(next);}
         if(source!=null&&player==null)startPreview(from,false,false);
     }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}

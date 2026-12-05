@@ -47,7 +47,7 @@ public class MainActivity extends Activity {
     private long duration,from,to;
     private boolean mute,busy,updating,dragging;
     private volatile boolean dead;
-    private int mp4Res=0,gifRes=3,lastFormat=0;
+    private int mp4Res=0,gifRes=0,lastFormat=1;
     private volatile boolean cancel;
     private float zoom=1f,panX=0f,panY=0f,lastX,lastY;
     private int customColor=Color.BLACK;
@@ -211,7 +211,7 @@ public class MainActivity extends Activity {
         startBar.setOnSeekBarChangeListener(trimming);endBar.setOnSeekBarChangeListener(trimming);
         LinearLayout trimRow=row();addEqual(trimRow,button("시작·끝 직접 입력",this::trimDialog));addEqual(trimRow,button("전체 구간",()->{from=0;to=duration;updateTrim();}));tools.addView(trimRow);
         section("출력");
-        format=choice(tools,"형식",new String[]{"MP4","GIF"},0,()->{
+        format=choice(tools,"형식",new String[]{"MP4","GIF"},1,()->{
             if(gifOptions==null||resolution==null)return;
             int selected=format.getSelectedItemPosition();
             if(selected!=lastFormat){
@@ -224,13 +224,13 @@ public class MainActivity extends Activity {
         speed=choice(tools,"재생 속도",speeds,3,()->{if(player!=null)player.setPlaybackSpeed(rate());refreshInfo();});
         muteButton=button("음소거 OFF",()->{mute=!mute;muteButton.setText(mute?"음소거 ON":"음소거 OFF");if(player!=null)player.setVolume(mute?0:1);});tools.addView(muteButton,new LinearLayout.LayoutParams(-1,dp(44)));
         gifOptions=new LinearLayout(this);gifOptions.setOrientation(1);tools.addView(gifOptions);
-        fps=choice(gifOptions,"GIF FPS",new String[]{"5","10","15","20","24","30"},2,this::refreshInfo);
+        fps=choice(gifOptions,"GIF FPS",new String[]{"5","10","15","20","24","30"},5,this::refreshInfo);
         colors=choice(gifOptions,"색상 수",new String[]{"32","64","128","256 (최고 화질)"},3,this::refreshInfo);
         direction=choice(gifOptions,"재생 방향",new String[]{"정방향","역방향","왕복"},0,this::refreshInfo);
         repeat=choice(gifOptions,"반복",new String[]{"무한","1회","2회","3회","5회","10회"},0,null);
         background=choice(gifOptions,"여백 색상",new String[]{"검정","흰색","사용자 지정"},0,null);
         gifOptions.addView(button("사용자 지정 여백 색상",this::colorDialog));
-        gifOptions.setVisibility(View.GONE);
+        gifOptions.setVisibility(isGif()?View.VISIBLE:View.GONE);
         status=label("",12);status.setTextColor(0xffaaaaaa);root.addView(status);
         updating=false;
     }
@@ -289,7 +289,7 @@ public class MainActivity extends Activity {
         int idx=resolution==null?0:resolution.getSelectedItemPosition();
         int edge=idx==6?customRes:resValues[idx];
         if(edge==0)edge=Math.max(rotatedW(),rotatedH());
-        if(gif)edge=Math.min(edge,1080);else edge=Math.min(edge,4096);
+        edge=Math.min(edge,4096);
         int w,h;if(ar>=1){w=edge;h=Math.round(edge/ar);}else{h=edge;w=Math.round(edge*ar);}
         return new int[]{Math.max(2,w/2*2),Math.max(2,h/2*2)};
     }

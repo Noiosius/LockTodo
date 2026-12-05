@@ -2,7 +2,6 @@ package com.videogif.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.ProgressDialog;
 import android.content.*;
 import android.content.res.ColorStateList;
 import android.graphics.*;
@@ -53,7 +52,10 @@ public class MainActivity extends Activity {
     private int customColor=Color.BLACK;
     private Transformer transformer;
     private File tempVideo;
-    private ProgressDialog progress;
+    private ProgressBar progress;
+    private LinearLayout progressRow;
+    private TextView cancelButton;
+    private String exportPhase="";
     private final String[] ratios={"원본","1:1","4:3","3:4","16:9","9:16","사용자 지정"};
     private final String[] speeds={"0.25×","0.5×","0.75×","1×","1.25×","1.5×","2×","3×","4×"};
     private final float[] speedValues={.25f,.5f,.75f,1f,1.25f,1.5f,2f,3f,4f};
@@ -69,9 +71,9 @@ public class MainActivity extends Activity {
                 timeline.setProgress(scale(pos)); time.setText(clock(pos)+" / "+clock(duration));
                 play.setText(player.getPlayWhenReady()?"Ⅱ":"▶");
             }
-            if(busy && transformer!=null && progress!=null){
+            if(busy && transformer!=null && !cancel){
                 ProgressHolder holder=new ProgressHolder();
-                if(transformer.getProgress(holder)==Transformer.PROGRESS_STATE_AVAILABLE) progress.setProgress(holder.progress);
+                if(transformer.getProgress(holder)==Transformer.PROGRESS_STATE_AVAILABLE) setExportProgress(holder.progress);
             }
             main.postDelayed(this,150);
         }
@@ -232,6 +234,16 @@ public class MainActivity extends Activity {
         gifOptions.addView(button("사용자 지정 여백 색상",this::colorDialog));
         gifOptions.setVisibility(isGif()?View.VISIBLE:View.GONE);
         status=label("",12);status.setTextColor(0xffaaaaaa);root.addView(status);
+        progressRow=row();
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);progress.setProgressTintList(ColorStateList.valueOf(0xffdddddd));
+        progressRow.addView(progress,new LinearLayout.LayoutParams(0,dp(12),1));
+        cancelButton=button("취소",this::cancelExport);
+        cancelButton.setOnClickListener(v->{if(busy&&!cancel)cancelExport();});
+        LinearLayout.LayoutParams cancelParams=new LinearLayout.LayoutParams(dp(60),dp(34));
+        cancelParams.setMargins(dp(8),0,0,0);progressRow.addView(cancelButton,cancelParams);
+        root.addView(progressRow,new LinearLayout.LayoutParams(-1,dp(38)));
+        progressRow.setVisibility(View.GONE);
         updating=false;
     }
     private void pick(){
@@ -429,6 +441,18 @@ public class MainActivity extends Activity {
         if(resolution.getSelectedItemPosition()==6){resolutionDialog(this::beginExport);return;}
         beginExport();
     }
+    private void setEditEnabled(View view,boolean enabled){
+        if(view instanceof Spinner||view instanceof SeekBar||view.isClickable())view.setEnabled(enabled);
+        if(view instanceof ViewGroup && !(view instanceof Spinner)){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)setEditEnabled(group.getChildAt(i),enabled);}
+    }
+    private void setExportProgress(int value){
+        if(!busy||cancel)return;
+        int percent=Math.max(0,Math.min(100,value));
+        progress.setIndeterminate(false);progress.setProgress(percent);status.setText(exportPhase+" "+percent+"%");
+    }
+    private void setExportPhase(String phase,boolean indeterminate){
+        exportPhase=phase;progress.setIndeterminate(indeterminate);progress.setProgress(0);status.setText(phase+(indeterminate?"":" 0%"));
+    }
     private void beginExport(){
         final boolean gif=isGif();
         final int[] size=dimensions(gif);
@@ -443,9 +467,9 @@ public class MainActivity extends Activity {
         if(to<=from){message("영상 구간을 확인하세요.");return;}
         releasePreview();
         busy=true;cancel=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        progress=new ProgressDialog(this);progress.setTitle(gif?"GIF 변환":"영상 저장");progress.setMessage("영상 처리 중");progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(100);progress.setCancelable(false);
-        progress.setButton(DialogInterface.BUTTON_NEGATIVE,"취소",(DialogInterface.OnClickListener)null);progress.show();
-        progress.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->cancelExport());
+        setEditEnabled(tools,false);timeline.setEnabled(false);save.setEnabled(false);play.setEnabled(false);
+        cancelButton.setEnabled(true);progressRow.setVisibility(View.VISIBLE);
+        setExportPhase(gif?"영상 처리 중":"영상 변환 중",true);
         try{
             tempVideo=File.createTempFile("video_edit_",".mp4",getCacheDir());if(!tempVideo.delete())throw new IOException("임시 파일 초기화 실패");
             MediaItem item=new MediaItem.Builder().setUri(source).setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build()).build();
@@ -457,12 +481,13 @@ public class MainActivity extends Activity {
                 .addListener(new Transformer.Listener(){
                     @Override public void onCompleted(Composition composition,ExportResult result){
                         transformer=null;if(cancel||dead){cleanup();return;}
-                        File input=tempVideo;progress.setProgress(0);progress.setMessage(gif?"GIF 인코딩 중":"갤러리에 저장 중");
+                        File input=tempVideo;setExportPhase(gif?"GIF 인코딩 중":"갤러리에 저장 중",!gif);
                         worker.execute(()->{
                             File output=input;
                             try{
                                 if(gif){output=File.createTempFile("animated_",".gif",getCacheDir());writeGif(input,output,targetFps,palette,dir,count,bg,fit,ar);}
                                 if(cancel||dead)throw new IOException("취소됨");
+                                main.post(()->{if(busy&&!cancel&&!dead)setExportPhase("갤러리에 저장 중",true);});
                                 saveToGallery(output,gif);
                                 main.post(()->finishExport("저장 완료"));
                             }catch(Exception ex){main.post(()->finishExport(cancel?"취소됨":"저장 실패: "+ex.getMessage()));}
@@ -502,7 +527,7 @@ public class MainActivity extends Activity {
                     }
                     frame.getPixels(pixels,0,w,0,0,w,h);
                     int delay=(int)(Math.round((i+1)*100d/fps)-Math.round(i*100d/fps));out.frame(pixels,delay);
-                    if(i%5==0||i==total-1){final int p=(i+1)*100/total;main.post(()->{if(progress!=null)progress.setProgress(p);});}
+                    if(i%5==0||i==total-1){final int p=(i+1)*100/total;main.post(()->{if(busy&&!dead&&transformer==null)setExportProgress(p);});}
                 }
             }finally{frame.recycle();}
         }
@@ -521,16 +546,16 @@ public class MainActivity extends Activity {
             v.clear();v.put(MediaStore.MediaColumns.IS_PENDING,0);getContentResolver().update(dest,v,null,null);
         }catch(Exception ex){getContentResolver().delete(dest,null,null);throw ex;}
     }
-    private void cancelExport(){cancel=true;if(transformer!=null){transformer.cancel();transformer=null;finishExport("취소됨");}else if(progress!=null){progress.setMessage("취소 중");progress.getButton(DialogInterface.BUTTON_NEGATIVE).setEnabled(false);}}
+    private void cancelExport(){if(!busy||cancel)return;cancel=true;cancelButton.setEnabled(false);status.setText("취소 중");progress.setIndeterminate(true);if(transformer!=null){transformer.cancel();transformer=null;finishExport("취소됨");}}
     private void cleanup(){if(tempVideo!=null){tempVideo.delete();tempVideo=null;}}
     private void finishExport(String msg){
         cleanup();busy=false;if(dead)return;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(progress!=null){progress.dismiss();progress=null;}if(dead)return;
-        status.setText(msg);message(msg);
+        progress.setIndeterminate(false);progressRow.setVisibility(View.GONE);setEditEnabled(tools,true);timeline.setEnabled(true);save.setEnabled(true);play.setEnabled(true);
+        status.setText(msg);
         if(pendingSharedVideo!=null){Uri next=pendingSharedVideo;pendingSharedVideo=null;load(next);}
         if(source!=null&&player==null)startPreview(from,false,false);
     }
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     @Override protected void onPause(){super.onPause();if(player!=null)player.pause();}
-    @Override protected void onDestroy(){dead=true;cancel=true;main.removeCallbacks(tick);if(transformer!=null){transformer.cancel();transformer=null;cleanup();}releasePreview();if(progress!=null)progress.dismiss();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){dead=true;cancel=true;main.removeCallbacks(tick);if(transformer!=null){transformer.cancel();transformer=null;cleanup();}releasePreview();worker.shutdownNow();super.onDestroy();}
 }
